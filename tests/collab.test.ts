@@ -530,6 +530,9 @@ describe("access", () => {
     ["grant revocation", "collab/forbidden"],
     ["editor demotion", "collab/forbidden"],
     ["user removal", "collab/forbidden"],
+    ["session expiry", "collab/forbidden"],
+    ["session logout", "collab/forbidden"],
+    ["all sessions revoked", "collab/forbidden"],
     ["plugin disablement", "collab/not-enabled"],
     ["branch policy change", "test/commit-rejected"],
   ] as const)("rechecks connected clients after %s", async (change, reason) => {
@@ -555,6 +558,19 @@ describe("access", () => {
       await ctx.authz.revoke(f.alice.id, scope);
     } else if (change === "editor demotion") {
       await ctx.authz.grant(f.alice.id, scope, "viewer");
+    } else if (change === "session expiry") {
+      const db = ctx.storage.db as unknown as Kysely<{
+        sessions: { user_id: string; expires_at: number };
+      }>;
+      await db
+        .updateTable("sessions")
+        .set({ expires_at: 0 })
+        .where("user_id", "=", f.alice.id)
+        .execute();
+    } else if (change === "session logout") {
+      await ctx.identity.logout(f.alice.token);
+    } else if (change === "all sessions revoked") {
+      await ctx.identity.logoutAll(f.alice.id);
     } else if (change === "user removal") {
       await ctx.identity.logoutAll(f.alice.id);
       const db = ctx.storage.db as unknown as Kysely<{
