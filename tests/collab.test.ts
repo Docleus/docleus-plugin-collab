@@ -22,6 +22,50 @@ async function headOf(f: Fixture, branch = MAIN_BRANCH) {
 }
 
 describe("shared editing", () => {
+  it("flushes a restarted branch after a previously shared page is deleted", async () => {
+    const f = await setUp();
+    const entryId = await f.createPage(["Obsolete"]);
+    const branch = "cr/deleted-page";
+    await f.server.instance.ctx.content.createBranch({
+      spaceId: f.spaceId,
+      name: branch,
+    });
+    const alice = await f.connect(f.alice, target(f, entryId, branch));
+    await alice.ready;
+    await f.restart(() => alice.dispose());
+    const { ctx } = f.server.instance;
+    const parent = await headOf(f, branch);
+    await ctx.content.commit({
+      spaceId: f.spaceId,
+      branch,
+      parent: parent?.id,
+      remove: [entryId],
+      message: "Delete obsolete page",
+      author: f.alice.id,
+    });
+    const scope = await ctx.installations.scope({
+      kind: "space",
+      orgId: f.orgId,
+      spaceId: f.spaceId,
+    });
+    await ctx.parallel(scope, "content/flush", {
+      spaceId: f.spaceId,
+      branch,
+      requireCommit: true,
+    });
+    const db = ctx.storage.db as unknown as Kysely<{
+      collab_documents: { space_id: string; branch: string; entry_id: string };
+    }>;
+    expect(
+      await db
+        .selectFrom("collab_documents")
+        .select("entry_id")
+        .where("branch", "=", branch)
+        .execute(),
+    ).toEqual([]);
+    expect((await headOf(f, branch))?.entries[entryId]).toBeUndefined();
+  });
+
   it("lets two clients edit one page and see each other's changes", async () => {
     const f = await setUp();
     const entryId = await f.createPage(["Hello"]);

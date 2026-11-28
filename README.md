@@ -109,3 +109,5 @@ before 1.0.
 ## Compatibility
 
 Version `0.0.11` supports core and SDK `0.0.10` through `0.0.11` with matching `>=0.0.10 <0.0.12` manifest and SDK peer ranges. Install the complete distribution `0.0.13` for the repaired editing and export behavior.
+
+Branch flush retires unloaded collaboration records whose page or branch has been deleted, including after a restart, so obsolete records do not block merging or rebasing.
