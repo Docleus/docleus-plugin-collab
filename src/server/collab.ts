@@ -167,6 +167,40 @@ export function registerCollab(
     if (user?.id !== context.userId) throw denied("collab/forbidden");
   }
 
+  async function recheckConnections(name: string): Promise<void> {
+    const document = hocuspocus.documents.get(name);
+    const state = states.get(name);
+    if (!document || !state) return;
+    await Promise.all(
+      document.getConnections().map(async (connection) => {
+        const context: unknown = connection.context;
+        if (
+          !isRecord(context) ||
+          typeof context.userId !== "string" ||
+          typeof context.sessionToken !== "string"
+        ) {
+          connection.close({ code: 1008, reason: "collab/forbidden" });
+          return;
+        }
+        try {
+          await checkSession({
+            userId: context.userId,
+            sessionToken: context.sessionToken,
+          });
+          const access = await authorizeCollab(
+            ctx,
+            context.userId,
+            state.target,
+          );
+          if (!access.isAllowed) throw denied(access.reason);
+        } catch (error) {
+          if (!isRecord(error) || typeof error.reason !== "string") throw error;
+          connection.close({ code: 1008, reason: error.reason });
+        }
+      }),
+    );
+  }
+
   const hocuspocus = new Hocuspocus<CollabContext>({
     name: "docleus-collab",
     quiet: true,
@@ -181,6 +215,7 @@ export function registerCollab(
       }
       const access = await authorizeCollab(ctx, context.userId, target);
       if (!access.isAllowed) throw denied(access.reason);
+      await recheckConnections(documentName);
       const schema = parseToken(token);
       return schema ? { schema } : {};
     },
@@ -201,6 +236,7 @@ export function registerCollab(
       }
       const access = await authorizeCollab(ctx, context.userId, state.target);
       if (!access.isAllowed) throw denied(access.reason);
+      await recheckConnections(documentName);
     },
     async onChange({ documentName, transactionOrigin, context }) {
       const state = states.get(documentName);
@@ -332,6 +368,7 @@ export function registerCollab(
       entryId,
       branch,
     );
+    await recheckConnections(state.name);
     document.transact(() => {
       const fragment = fragmentOf(document);
       fragment.delete(0, fragment.length);
