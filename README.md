@@ -112,4 +112,4 @@ Version `0.0.12` supports core and SDK `0.0.10` through `0.0.12` with matching `
 
 Branch flush retires unloaded collaboration records whose page or branch has been deleted, including after a restart, so obsolete records do not block merging or rebasing.
 
-Connected clients revalidate their original login session before authentication and each incoming message. Logging out, revoking sessions or session expiry closes that connection with `collab/forbidden`; persisted drafts remain available to an authorized editor.
+Connected clients revalidate their original login session before authentication and each incoming message. Before an incoming message or an external content update can broadcast, the server also rechecks connected recipients and closes refused connections. Logging out, revoking sessions or session expiry closes that connection with `collab/forbidden`. Persisted drafts remain available to an authorized editor.

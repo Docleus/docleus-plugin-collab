@@ -527,6 +527,80 @@ describe("shared editing", () => {
 
 describe("access", () => {
   it.each([
+    ["logout", false],
+    ["expiry", false],
+    ["revocation", false],
+    ["logout", true],
+    ["expiry", true],
+    ["revocation", true],
+  ] as const)(
+    "closes a passive client after %s before broadcasting (external: %s)",
+    async (change, isExternal) => {
+      const f = await setUp();
+      const entryId = await f.createPage(["Hello"]);
+      const alice = await f.connect(f.alice, target(f, entryId));
+      const bob = await f.connect(f.bob, target(f, entryId));
+      await Promise.all([alice.ready, bob.ready]);
+      await alice.save();
+      const next = new Promise<string>((resolve) => {
+        alice.document.on("update", () => resolve("received"));
+        alice.provider.configuration.onClose = () => resolve("closed");
+      });
+      const { ctx } = f.server.instance;
+      if (change === "logout") await ctx.identity.logout(f.alice.token);
+      else if (change === "revocation")
+        await ctx.authz.revoke(f.alice.id, {
+          kind: "space",
+          orgId: f.orgId,
+          spaceId: f.spaceId,
+        });
+      else {
+        const db = ctx.storage.db as unknown as Kysely<{
+          sessions: { user_id: string; expires_at: number };
+        }>;
+        await db
+          .updateTable("sessions")
+          .set({ expires_at: 0 })
+          .where("user_id", "=", f.alice.id)
+          .execute();
+      }
+      if (isExternal) {
+        const head = (await headOf(f))!;
+        const { id: _id, ...entry } = (await ctx.content.getEntry(
+          head.id,
+          entryId,
+        ))!;
+        const body = entry.body!;
+        await ctx.content.commit({
+          spaceId: f.spaceId,
+          parent: head.id,
+          put: {
+            [entryId]: {
+              ...entry,
+              body: {
+                ...body,
+                content: [
+                  {
+                    ...body.content![0]!,
+                    inline: [{ type: "text", text: "After revocation" }],
+                  },
+                ],
+              },
+            },
+          },
+          message: "Update outside the shared session",
+          author: f.bob.id,
+        });
+      } else {
+        bob.append("After revocation");
+        expect(await bob.save()).toMatchObject({ type: "saved" });
+      }
+      expect(await next).toBe("closed");
+      expect(alice.texts()).toEqual(["Hello"]);
+    },
+  );
+
+  it.each([
     ["grant revocation", "collab/forbidden"],
     ["editor demotion", "collab/forbidden"],
     ["user removal", "collab/forbidden"],
