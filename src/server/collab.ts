@@ -450,6 +450,11 @@ export function registerCollab(
     stored: StoredDocument,
     isExplicit: boolean,
   ): Promise<void> {
+    const head = await ctx.content.head(stored.spaceId, stored.branch);
+    if (!head || head.entries[stored.entryId] === undefined) {
+      await store.remove(stored.name);
+      return;
+    }
     if (!stored.author) {
       const document = new Y.Doc();
       try {
