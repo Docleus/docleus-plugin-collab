@@ -25,7 +25,12 @@ import {
   type CollabMessage,
   type CollabTarget,
 } from "../shared/index.ts";
-import { authorizeCollab, contentOf, editMessage } from "./auth.ts";
+import {
+  authorizeCollab,
+  contentOf,
+  editMessage,
+  sessionToken,
+} from "./auth.ts";
 import { bodyOfFragment, seedFragment } from "./body.ts";
 import { sameTree } from "./reuse.ts";
 import type { CollabStore, StoredDocument } from "./store.ts";
@@ -37,6 +42,7 @@ export interface CollabOptions {
 
 interface CollabContext {
   readonly userId?: string;
+  readonly sessionToken?: string;
   readonly schema?: EditorSchemaDescription;
 }
 
@@ -149,8 +155,17 @@ export function registerCollab(
   const states = new Map<string, DocumentState>();
   const serialize = createKeyedSerializer();
   const connections = new WeakMap<object, ClientConnection>();
-  const pendingUpgrades = new WeakMap<Request, { userId: string }>();
+  const pendingUpgrades = new WeakMap<
+    Request,
+    { userId: string; sessionToken: string }
+  >();
   let isClosing = false;
+
+  async function checkSession(context: CollabContext): Promise<void> {
+    if (context.sessionToken === undefined) return;
+    const user = await ctx.identity.authenticate(context.sessionToken);
+    if (user?.id !== context.userId) throw denied("collab/forbidden");
+  }
 
   const hocuspocus = new Hocuspocus<CollabContext>({
     name: "docleus-collab",
@@ -158,6 +173,7 @@ export function registerCollab(
     debounce: STORE_DEBOUNCE_MS,
     maxDebounce: STORE_MAX_DEBOUNCE_MS,
     async onAuthenticate({ context, documentName, token }) {
+      await checkSession(context);
       const target = parseDocumentName(documentName);
       if (!target) throw denied("collab/invalid-document");
       if (context.userId === undefined) {
@@ -178,6 +194,7 @@ export function registerCollab(
       if (context.userId !== undefined) state.lastUser = context.userId;
     },
     async beforeHandleMessage({ documentName, context }) {
+      await checkSession(context);
       const state = states.get(documentName);
       if (!state || context.userId === undefined) {
         throw denied("collab/forbidden");
@@ -519,18 +536,25 @@ export function registerCollab(
       upgrade(request) {
         const pending = pendingUpgrades.get(request);
         if (!pending) return new Response("Forbidden", { status: 403 });
-        return { context: { userId: pending.userId } };
+        return { context: pending };
       },
       open(peer) {
         const { websocket } = peer;
-        const userId = peer.context.userId;
-        if (!isWebSocketLike(websocket) || typeof userId !== "string") {
+        const { userId, sessionToken: token } = peer.context;
+        if (
+          !isWebSocketLike(websocket) ||
+          typeof userId !== "string" ||
+          typeof token !== "string"
+        ) {
           peer.close(1011, "unsupported connection");
           return;
         }
         connections.set(
           peer,
-          hocuspocus.handleConnection(websocket, peer.request, { userId }),
+          hocuspocus.handleConnection(websocket, peer.request, {
+            userId,
+            sessionToken: token,
+          }),
         );
       },
       message(peer, message) {
@@ -564,7 +588,9 @@ export function registerCollab(
         "the upgrade is not a signed-in Node WebSocket request",
       );
     }
-    pendingUpgrades.set(request, { userId: actor.userId });
+    const token = sessionToken(request);
+    if (token === undefined) throw denied("collab/forbidden");
+    pendingUpgrades.set(request, { userId: actor.userId, sessionToken: token });
     await adapter.handleUpgrade(incoming, socket, head, request);
   });
 

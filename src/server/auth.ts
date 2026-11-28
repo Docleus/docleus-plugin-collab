@@ -1,6 +1,7 @@
 import {
   DocleusError,
   PAGE_ENTRY_TYPE,
+  SESSION_COOKIE,
   type Context,
   type Entry,
   type EntryContent,
@@ -17,6 +18,19 @@ export type CollabAccess =
       readonly entry: Entry;
     }
   | { readonly isAllowed: false; readonly reason: string };
+
+export function sessionToken(request: Request): string | undefined {
+  const authorization = request.headers.get("authorization");
+  if (authorization !== null)
+    return /^bearer\s+(\S+)$/i.exec(authorization)?.[1];
+  for (const pair of (request.headers.get("cookie") ?? "").split(";")) {
+    const separator = pair.indexOf("=");
+    if (pair.slice(0, separator).trim() !== SESSION_COOKIE) continue;
+    const token = pair.slice(separator + 1).trim();
+    if (token !== "") return token;
+  }
+  return undefined;
+}
 
 export function contentOf(entry: Entry): EntryContent {
   const { id: _id, ...content } = entry;
